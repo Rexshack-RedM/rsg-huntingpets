@@ -78,7 +78,6 @@ All config files live under `shared/` and are loaded before the client/server sc
 ### `shared/config_dogs.lua` — dog settings
 | Option | Description |
 |---|---|
-| `Config.DogTrackingJob` | Job name allowed to use the tracking/search features (default `"leo"`). |
 | `Config.CallDogKey` / `Config.DogTriggerKeys.CallDog` | Enable and set the hotkey that calls your selected dog (default `U`). |
 | `Config.AttackCommand` / `AttackOnly*` | Enable the dog-attack prompt and restrict its targets (players/animals/NPCs). |
 | `Config.TrackCommand` / `TrackOnly*` | Same, for the dog-track prompt. |

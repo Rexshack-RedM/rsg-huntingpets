@@ -378,7 +378,7 @@ end)
 RegisterNetEvent('rsg-huntingpets:client:birdSold', function()
     if ActivePetType == 'bird' then
         -- Send bird home if it's the active one
-        if CalledBird ~= nil then SendBirdHome(1) end
+        if IsBirdOut() then SendBirdHome(1) end
         ActivePetType = nil
     end
 end)

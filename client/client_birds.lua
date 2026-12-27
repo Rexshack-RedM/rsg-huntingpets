@@ -1,5 +1,4 @@
 -- rsg-huntingpets: Bird Client (rewritten)
-local RSGCore = exports['rsg-core']:GetCoreObject()
 
 ----------------------------NATIVES----------------------------
 function TaskFlyingCircle(ped, f1, v3,f2,f3)
@@ -51,7 +50,6 @@ local playerDead = nil
 local menuOpen = false
 
 local CalledBird = nil
-local attachConfig = nil
 local BirdName = nil
 
 local birdOnShoulder = false
@@ -66,8 +64,6 @@ local preyXP
 local tempBird = nil
 
 local Camera = nil
-local MENUTEXTS = Config.Texts.Menu
-local TEXTURES = Config.Textures
 
 local CalledBirdData = {}
 
@@ -273,19 +269,6 @@ function GetAreaInfo3(cc)
 end
 --------------------------------------------------------
 function PlayerArea()
-    local a1, a2, a3 = GetAreaInfo(playerCoords), GetAreaInfo2(playerCoords), GetAreaInfo3(playerCoords)
-    local an1 = "none"
-    local an2 = "none"
-    local an3 = "none"
-    if a1 ~= nil then
-        an1 = a1.name
-    end
-    if a2 ~= nil then
-        an2 = a2.name
-    end
-    if a3 ~= nil then
-        an3 = a3.name
-    end
     local area = GetAreaInfo(playerCoords) or GetAreaInfo2(playerCoords) or GetAreaInfo3(playerCoords)
     return area or { name = "None", activity = false, list = {} }
 end
@@ -470,20 +453,32 @@ Citizen.CreateThread(function()
         Citizen.Wait(selling and 0 or 500)
         if selling == true then
             DisableControlAction(0, 0xF8982F00, true)
-            while SellPointsC[CalledBirdData.id] == nil do
-                Citizen.Wait(1)
+            -- Wait for the server to list the bird; give up if it refuses so
+            -- the player is not left frozen.
+            local giveUp = GetGameTimer() + 5000
+            while selling and SellPointsC[CalledBirdData.id] == nil and GetGameTimer() < giveUp do
+                Citizen.Wait(50)
             end
-            local label  = CreateVarString(10, 'LITERAL_STRING', "Sell".."$"..SellPointsC[CalledBirdData.id].sellprice)
-            PromptSetActiveGroupThisFrame(SellPrompts, label)
-            if Citizen.InvokeNative(0xC92AC953F0A982AE,StopSellPrompt) then
+            local point = SellPointsC[CalledBirdData.id]
+            if point then
+                local label  = CreateVarString(10, 'LITERAL_STRING', "Sell".."$"..point.sellprice)
+                PromptSetActiveGroupThisFrame(SellPrompts, label)
+                if Citizen.InvokeNative(0xC92AC953F0A982AE,StopSellPrompt) then
+                    StopSellBird()
+                end
+            elseif selling then
                 StopSellBird()
             end
         end
     end
 end)
 ----------------------------FUNCTIONS----------------------------
+function IsBirdOut()
+    return CalledBird ~= nil
+end
+--------------------------------------------------------
 function StartSellBird()
-    local result = nil
+    local result
 
     AddTextEntry("FMMC_KEY_TIP8", "Add Price")
     DisplayOnscreenKeyboard(3, "FMMC_KEY_TIP8", "", "", "", "", "", 5)
@@ -542,7 +537,6 @@ function CheckEntities()
 end
 --------------------------------------------------------
 function FollowPlayer()
-    local bc = GetEntityCoords(CalledBird)
     if IsEntityFrozen(CalledBird) then
         FreezeEntityPosition(CalledBird, false)
     end

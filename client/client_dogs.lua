@@ -1,7 +1,5 @@
 -- rsg-huntingpets: Dog Client
-local RSGCore = exports['rsg-core']:GetCoreObject()
 local keys = Config.DogKeys
-local pressTime = 0
 local recentlySpawned = 0
 local currentDogPed = nil
 local currentDogId = nil
@@ -26,26 +24,10 @@ local StayPrompt = {}
 local FollowPrompt = {}
 local AddedAttackPrompt = {}
 local AddedTrackPrompt = {}
-local SearchDatabasePrompt = {}
 
 -- ═══════════════════════════════════════════════════════════
 -- HELPERS
 -- ═══════════════════════════════════════════════════════════
-local function getJob()
-    local PlayerData = RSGCore.Functions.GetPlayerData()
-    if PlayerData and PlayerData.job then
-        return PlayerData.job.type
-    end
-    return nil
-end
-
-local function CanTrackDatabase()
-    return getJob() == Config.DogTrackingJob
-end
-
-function GetCurrentDogPed()
-    return currentDogPed
-end
 
 -- ═══════════════════════════════════════════════════════════
 -- ANIMATIONS
@@ -389,7 +371,8 @@ AddEventHandler('rsg-huntingpets:client:spawnDog', function(dogId, dog, skin, is
     AddedFeedPrompts = false
 
     local player = PlayerPedId()
-    local x, y, z, heading
+    local x, y, z
+    local heading = GetEntityHeading(player)
 
     if not isInShop then
         x, y, z = table.unpack(GetOffsetFromEntityInWorldCoords(player, 0.0, -5.0, 0.3))
@@ -452,16 +435,17 @@ RegisterCommand("fleedog", function()
 end)
 
 -- Hotkey
-Citizen.CreateThread(function()
-    while true do
-        if Config.CallDogKey then
-            if IsControlJustPressed(0, keys[Config.DogTriggerKeys.CallDog]) then
+if Config.CallDogKey then
+    CreateThread(function()
+        local callKey = keys[Config.DogTriggerKeys.CallDog]
+        while true do
+            Wait(0)
+            if IsControlJustPressed(0, callKey) then
                 TriggerServerEvent('rsg-huntingpets:server:loadDog')
             end
         end
-        Citizen.Wait(1)
-    end
-end)
+    end)
+end
 
 -- ═══════════════════════════════════════════════════════════
 -- HUNT MODE & RETRIEVAL
@@ -616,9 +600,11 @@ function GetClosestFightingPed(playerPed, radius)
             local ped = GetIndexedItemInItemset(i, itemset)
             if playerPed ~= ped and ped ~= currentDogPed then
                 if IsPedInCombat(playerPed, ped) then
-                    local pedCoords = GetEntityCoords(ped)
-                    closestPed = ped
-                    minDist = #(playerCoords - pedCoords)
+                    local dist = #(playerCoords - GetEntityCoords(ped))
+                    if dist < minDist then
+                        closestPed = ped
+                        minDist = dist
+                    end
                 end
             end
         end

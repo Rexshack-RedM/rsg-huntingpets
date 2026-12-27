@@ -32,7 +32,7 @@ The NUI receives a resolved string bundle from `client/client_shop.lua` (`GetUiL
 
 ## Technical reference
 
-Generated from the source of **rsg-huntingpets 3.1.1**. Names, arguments and defaults below are read straight from the code.
+Generated from the source of **rsg-huntingpets 3.2.0**. Names, arguments and defaults below are read straight from the code.
 
 ### Dependencies
 
@@ -77,7 +77,6 @@ Config.AutoDatabase = true -- false = import the SQL file yourself
 | `Config.Districts2` | `table` | ===========================================================-- |
 | `Config.AudioBank` | `table` | MORE AUDIO BANKS: https://www.rdr2mods.com/wiki/speech/ |
 | `Config.DogKeyBind` | `'E'` |  |
-| `Config.DogTrackingJob` | `"leo"` |  |
 | `Config.CallDogKey` | `true` |  |
 | `Config.DogTriggerKeys` | `table` |  |
 | `Config.AttackCommand` | `true` | Attack command: send your dog to attack a locked-on target |

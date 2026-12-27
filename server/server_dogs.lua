@@ -1,6 +1,20 @@
 -- rsg-huntingpets: Dog Server (rewritten - unified schema)
 local RSGCore = exports['rsg-core']:GetCoreObject()
 
+-- Pet rows are keyed by citizenid plus the players.id of the character.
+-- rsg-core only knows that id for characters loaded from the database, so a
+-- character created this session needs it looked up once.
+local charIds = {}
+function GetCharId(Player)
+    local id = Player.PlayerData.id
+    if id then return id end
+    local cid = Player.PlayerData.citizenid
+    if not charIds[cid] then
+        charIds[cid] = MySQL.scalar.await('SELECT id FROM players WHERE citizenid = ?', {cid})
+    end
+    return charIds[cid]
+end
+
 -- ═══════════════════════════════════════════════════════════
 -- SHOP DATA CALLBACK (returns owned dogs + birds for NUI)
 -- ═══════════════════════════════════════════════════════════
@@ -8,7 +22,7 @@ RSGCore.Functions.CreateCallback('rsg-huntingpets:server:getShopData', function(
     local Player = RSGCore.Functions.GetPlayer(source)
     if not Player then cb(nil) return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local dogs = MySQL.query.await('SELECT * FROM player_dogs WHERE identifier = ? AND charid = ?', {cid, charid}) or {}
     local birds = MySQL.query.await('SELECT * FROM player_birds WHERE identifier = ? AND charid = ?', {cid, charid}) or {}
@@ -39,7 +53,7 @@ AddEventHandler('rsg-huntingpets:server:buyDog', function(model)
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local entry = GetDogShopEntry(model)
     if not entry then
@@ -53,8 +67,9 @@ AddEventHandler('rsg-huntingpets:server:buyDog', function(model)
         return
     end
 
+    if not charid then return end
     local skin = math.random(0, 2)
-    Player.Functions.RemoveMoney('cash', price)
+    if not Player.Functions.RemoveMoney('cash', price, 'rsg-huntingpets-buy-dog') then return end
     MySQL.insert('INSERT INTO player_dogs (identifier, charid, model, preset, xp, price) VALUES (?, ?, ?, ?, 0, ?)', {cid, charid, entry.Param.Model, skin, price})
     TriggerClientEvent('RSGCore:Client:Notify', src, {title = locale('notif_title_pets'), description = locale('notif_dog_purchased'), duration = 5000, type = 'success'})
 end)
@@ -68,7 +83,7 @@ AddEventHandler('rsg-huntingpets:server:sellDog', function(dogId)
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local result = MySQL.query.await('SELECT * FROM player_dogs WHERE id = ? AND identifier = ? AND charid = ?', {dogId, cid, charid})
     if result and result[1] then
@@ -91,7 +106,7 @@ AddEventHandler('rsg-huntingpets:server:callDog', function(dogId)
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local result = MySQL.query.await('SELECT * FROM player_dogs WHERE id = ? AND identifier = ? AND charid = ?', {dogId, cid, charid})
     if result and result[1] then
@@ -110,7 +125,7 @@ AddEventHandler('rsg-huntingpets:server:feedDog', function(dogId)
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local food = Player.Functions.GetItemByName(Config.AnimalFood)
     if not food then
@@ -125,7 +140,7 @@ AddEventHandler('rsg-huntingpets:server:feedDog', function(dogId)
         return
     end
 
-    Player.Functions.RemoveItem(Config.AnimalFood, 1)
+    if not Player.Functions.RemoveItem(Config.AnimalFood, 1) then return end
     local newXp = math.min(result[1].xp + Config.DogXpPerFeed, Config.DogFullGrownXp)
     MySQL.execute('UPDATE player_dogs SET xp = ? WHERE id = ?', {newXp, dogId})
     TriggerClientEvent('rsg-huntingpets:client:dogFed', src, newXp)
@@ -141,7 +156,7 @@ AddEventHandler('rsg-huntingpets:server:loadDog', function()
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local sel = MySQL.query.await('SELECT selected_dog FROM player_selected_pets WHERE identifier = ? AND charid = ?', {cid, charid})
     if not sel or not sel[1] or not sel[1].selected_dog then
@@ -169,7 +184,7 @@ RSGCore.Functions.CreateCallback('rsg-huntingpets:server:selectDog', function(so
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then cb(false) return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local owned = MySQL.query.await('SELECT id FROM player_dogs WHERE id = ? AND identifier = ? AND charid = ?', {dogId, cid, charid})
     if not owned or not owned[1] then cb(false) return end
@@ -187,7 +202,7 @@ RSGCore.Functions.CreateCallback('rsg-huntingpets:server:selectBird', function(s
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then cb(false) return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local owned = MySQL.query.await('SELECT id FROM player_birds WHERE id = ? AND identifier = ? AND charid = ?', {birdId, cid, charid})
     if not owned or not owned[1] then cb(false) return end

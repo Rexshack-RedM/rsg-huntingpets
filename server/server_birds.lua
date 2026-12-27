@@ -32,15 +32,34 @@ RegisterAreaPreyXp(Config.Areas)
 RegisterAreaPreyXp(Config.Districts)
 RegisterAreaPreyXp(Config.Districts2)
 
--- A hunt report (addxp / addscavengeditem) is only accepted for a short
--- window after the player actually started a hunt via checkhunt, so the
--- events can't be fired cold without ever going through the hunt flow.
-local ActiveHunts = {}
-local HuntWindowSeconds = (Config.BirdGoForHuntTimer or 0) + (Config.HuntingTimer or 0) + 15
+-- Each hunt started via checkhunt pays out one XP reward and one item, and
+-- only once the bird has had time to fly out, hunt and come back.
+local ActiveHunts = {} -- [src] = { startedAt, xp = claimed?, item = claimed? }
+local HuntMinSeconds = math.max(0, (Config.BirdGoForHuntTimer or 0) + (Config.HuntingTimer or 0) - 2)
+local HuntMaxSeconds = HuntMinSeconds + 120
 
-local function HasActiveHuntWindow(src)
-    local startedAt = ActiveHunts[src]
-    return startedAt ~= nil and (os.time() - startedAt) <= HuntWindowSeconds
+local function StartHunt(src)
+    ActiveHunts[src] = { startedAt = os.time() }
+    TriggerClientEvent("rsg-huntingpets:starthunt", src)
+end
+
+local function ClaimHuntReward(src, kind)
+    local hunt = ActiveHunts[src]
+    if not hunt or hunt[kind] then return false end
+    local elapsed = os.time() - hunt.startedAt
+    if elapsed < HuntMinSeconds or elapsed > HuntMaxSeconds then return false end
+    hunt[kind] = true
+    return true
+end
+
+-- Birds offered to other players, keyed by bird id
+local SellPoints = {}
+
+local function ClearSellPoint(id)
+    local point = SellPoints[id]
+    if not point then return end
+    SellPoints[id] = nil
+    TriggerClientEvent("rsg-huntingpets:sell:updatepoints1", -1, id)
 end
 
 -- ═══════════════════════════════════════════════════════════
@@ -67,7 +86,7 @@ AddEventHandler('rsg-huntingpets:server:buyBird', function(model, preset)
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local entry = GetBirdShopEntry(model, preset)
     if not entry then
@@ -81,7 +100,8 @@ AddEventHandler('rsg-huntingpets:server:buyBird', function(model, preset)
         return
     end
 
-    Player.Functions.RemoveMoney('cash', price)
+    if not charid then return end
+    if not Player.Functions.RemoveMoney('cash', price, 'rsg-huntingpets-buy-bird') then return end
     MySQL.insert('INSERT INTO player_birds (identifier, charid, model, preset, xp, price) VALUES (?, ?, ?, ?, 0, ?)', {cid, charid, tostring(entry.model), entry.preset, price})
     TriggerClientEvent('RSGCore:Client:Notify', src, {title = locale('notif_title_pets'), description = locale('notif_bird_purchased'), duration = 5000, type = 'success'})
 end)
@@ -95,7 +115,7 @@ AddEventHandler('rsg-huntingpets:server:sellBird', function(birdId)
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local result = MySQL.query.await('SELECT * FROM player_birds WHERE id = ? AND identifier = ? AND charid = ?', {birdId, cid, charid})
     if result and result[1] then
@@ -103,6 +123,7 @@ AddEventHandler('rsg-huntingpets:server:sellBird', function(birdId)
         -- atomic: only the request that actually deletes the row gets paid (stops spam double-sells)
         local deleted = MySQL.update.await('DELETE FROM player_birds WHERE id = ? AND identifier = ? AND charid = ?', {birdId, cid, charid})
         if not deleted or deleted < 1 then return end
+        ClearSellPoint(result[1].id)
         Player.Functions.AddMoney('cash', sellPrice, 'rsg-huntingpets-sell')
         TriggerClientEvent('rsg-huntingpets:client:birdSold', src)
         TriggerClientEvent('RSGCore:Client:Notify', src, {title = locale('notif_title_pets'), description = locale('notif_bird_sold', sellPrice), duration = 5000, type = 'success'})
@@ -118,7 +139,7 @@ AddEventHandler('rsg-huntingpets:server:callBird', function(birdId)
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local result = MySQL.query.await('SELECT * FROM player_birds WHERE id = ? AND identifier = ? AND charid = ?', {birdId, cid, charid})
     if result and result[1] then
@@ -138,7 +159,7 @@ AddEventHandler('rsg-huntingpets:server:loadBird', function()
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
     local sel = MySQL.query.await('SELECT selected_bird FROM player_selected_pets WHERE identifier = ? AND charid = ?', {cid, charid})
     if not sel or not sel[1] or not sel[1].selected_bird then
@@ -171,15 +192,13 @@ AddEventHandler("rsg-huntingpets:checkhunt", function()
         local u_job = User.PlayerData.job.name
         for _, v in pairs(Config.Hunting.jobs) do
             if u_job == v then
-                ActiveHunts[src] = os.time()
-                TriggerClientEvent("rsg-huntingpets:starthunt", src)
+                StartHunt(src)
                 return
             end
         end
         TriggerClientEvent('RSGCore:Client:Notify', src, {title = locale('notif_title_hunting_birds'), description = Config.Texts.NoJob, duration = 5000, type = 'error'})
     else
-        ActiveHunts[src] = os.time()
-        TriggerClientEvent("rsg-huntingpets:starthunt", src)
+        StartHunt(src)
     end
 end)
 
@@ -190,7 +209,7 @@ AddEventHandler('rsg-huntingpets:addxp', function(xp, id)
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
     local _xp = tonumber(xp)
     local _id = tonumber(id)
     if not _xp or not _id then return end
@@ -198,7 +217,7 @@ AddEventHandler('rsg-huntingpets:addxp', function(xp, id)
     -- Only accept an XP report that matches a real hunt reward and that
     -- follows an actual checkhunt call, instead of trusting the client's
     -- number outright (was previously unbounded).
-    if not HasActiveHuntWindow(src) or not ValidHuntXp[_xp] then return end
+    if not ValidHuntXp[_xp] or not ClaimHuntReward(src, 'xp') then return end
 
     if Config.Hunting.extra_XP and Config.Hunting.jobs then
         for _, v in pairs(Config.Hunting.jobs) do
@@ -227,11 +246,10 @@ AddEventHandler('rsg-huntingpets:addscavengeditem', function(name, am)
     -- only be claimed after an actual checkhunt call. The client-supplied
     -- amount is ignored entirely - the configured amount is always used, so
     -- the client can no longer pick an arbitrary item or quantity.
-    if not HasActiveHuntWindow(src) then return end
     local item = ScavengerItemsByName[tostring(name)]
-    if not item then return end
+    if not item or not ClaimHuntReward(src, 'item') then return end
 
-    Player.Functions.AddItem(item.name, item.amount)
+    if not Player.Functions.AddItem(item.name, item.amount, nil, nil, 'rsg-huntingpets-scavenge') then return end
     TriggerClientEvent('RSGCore:Client:Notify', src, {title = locale('notif_title_hunting_birds'), description = Config.Texts.FoundScavItem, duration = 5000, type = 'success'})
 end)
 
@@ -256,11 +274,13 @@ AddEventHandler("rsg-huntingpets:check_sell", function()
     end
 end)
 
--- Player-to-player bird selling (keep existing system)
-local SellPoints = {}
+-- Player-to-player bird selling
+local MAX_SELL_PRICE = 99999 -- the price box takes five digits
+local MAX_BUY_DISTANCE = 6.0
 
 AddEventHandler('playerDropped', function()
     local _source = source
+    ActiveHunts[_source] = nil
     for i, v in pairs(SellPoints) do
         if v.owner == _source then
             TriggerClientEvent("rsg-huntingpets:sell:updatepoints", -1, nil, i, tonumber(v.pedid))
@@ -270,30 +290,32 @@ AddEventHandler('playerDropped', function()
 end)
 
 RegisterServerEvent("rsg-huntingpets:sell:create")
-AddEventHandler("rsg-huntingpets:sell:create", function(id, price, coords, pid, pedid)
+AddEventHandler("rsg-huntingpets:sell:create", function(id, price, _coords, _pid, pedid)
     local src = source
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
     local _id = tonumber(id)
-    local result = MySQL.query.await('SELECT * FROM player_birds WHERE id = ? AND identifier = ? AND charid = ?', {_id, cid, charid})
+    price = tonumber(price)
+    if not _id or not price or not (price >= 0 and price <= MAX_SELL_PRICE) then return end
+    price = math.floor(price * 100) / 100
+    local result = MySQL.query.await('SELECT id, model, preset, xp, price FROM player_birds WHERE id = ? AND identifier = ? AND charid = ?', {_id, cid, charid})
     if result and result[1] then
-        SellPoints[_id] = result[1]
-        SellPoints[_id].identifier = nil
-        SellPoints[_id].charid = nil
-        SellPoints[_id].sellprice = tonumber(price)
-        SellPoints[_id].owner = src
-        SellPoints[_id].sellcoords = coords
-        SellPoints[_id].pedid = tonumber(pedid)
-        TriggerClientEvent("rsg-huntingpets:sell:updatepoints", -1, SellPoints[_id], _id, nil)
+        local point = result[1]
+        point.sellprice = price
+        point.owner = src
+        point.sellcoords = GetEntityCoords(GetPlayerPed(src))
+        point.pedid = tonumber(pedid)
+        SellPoints[_id] = point
+        TriggerClientEvent("rsg-huntingpets:sell:updatepoints", -1, point, _id, nil)
     end
 end)
 
 RegisterServerEvent("rsg-huntingpets:sell:stop")
 AddEventHandler("rsg-huntingpets:sell:stop", function(id)
-    SellPoints[tonumber(id)] = nil
-    TriggerClientEvent("rsg-huntingpets:sell:updatepoints1", -1, tonumber(id))
+    local point = SellPoints[tonumber(id)]
+    if point and point.owner == source then ClearSellPoint(point.id) end
 end)
 
 RegisterServerEvent("rsg-huntingpets:sell:getpoints")
@@ -302,15 +324,17 @@ AddEventHandler("rsg-huntingpets:sell:getpoints", function()
 end)
 
 RegisterServerEvent("rsg-huntingpets:sell:buyoffer")
-AddEventHandler("rsg-huntingpets:sell:buyoffer", function(_owner, _price, _id)
+AddEventHandler("rsg-huntingpets:sell:buyoffer", function(_, _, _id)
+    _id = tonumber(_id)
     local src = source
     local Player = RSGCore.Functions.GetPlayer(src)
     if not Player then return end
     local cid = Player.PlayerData.citizenid
-    local charid = Player.PlayerData.id
+    local charid = GetCharId(Player)
 
-    local sellData = SellPoints[tonumber(_id)]
-    if not sellData then return end
+    local sellData = SellPoints[_id]
+    if not sellData or not charid then return end
+    if #(GetEntityCoords(GetPlayerPed(src)) - sellData.sellcoords) > MAX_BUY_DISTANCE then return end
 
     -- The price and the seller are read from the listing the server itself
     -- stored at `sell:create`, never from the buyer's own event parameters
@@ -322,8 +346,8 @@ AddEventHandler("rsg-huntingpets:sell:buyoffer", function(_owner, _price, _id)
     local OwnerPlayer = RSGCore.Functions.GetPlayer(owner)
     if not OwnerPlayer then
         TriggerClientEvent('RSGCore:Client:Notify', src, {title = Config.Texts.PlayerBuyBird, description = locale('notif_no_bird_found'), duration = 5000, type = 'error'})
-        SellPoints[tonumber(_id)] = nil
-        TriggerClientEvent("rsg-huntingpets:sell:updatepoints", -1, nil, tonumber(_id), tonumber(sellData.pedid))
+        SellPoints[_id] = nil
+        TriggerClientEvent("rsg-huntingpets:sell:updatepoints", -1, nil, _id, sellData.pedid)
         return
     end
 
@@ -333,19 +357,28 @@ AddEventHandler("rsg-huntingpets:sell:buyoffer", function(_owner, _price, _id)
         return
     end
 
-    SellPoints[tonumber(_id)] = nil -- claim the listing before paying out
-    if not Player.Functions.RemoveMoney('cash', price, 'rsg-huntingpets-buy-bird') then return end
-    OwnerPlayer.Functions.AddMoney('cash', price, 'rsg-huntingpets-sold-bird')
+    SellPoints[_id] = nil -- claim the listing before paying out
+    if not Player.Functions.RemoveMoney('cash', price, 'rsg-huntingpets-buy-bird') then
+        SellPoints[_id] = sellData
+        return
+    end
 
-    -- Transfer bird: delete from old owner, insert for new owner
-    MySQL.execute('DELETE FROM player_birds WHERE id = ?', {tonumber(_id)})
+    -- Transfer the bird only if the seller still owns it (it may have been
+    -- sold to the shop since it was listed); otherwise refund the buyer.
+    local deleted = MySQL.update.await('DELETE FROM player_birds WHERE id = ? AND identifier = ?', {_id, OwnerPlayer.PlayerData.citizenid})
+    if not deleted or deleted < 1 then
+        Player.Functions.AddMoney('cash', price, 'rsg-huntingpets-refund')
+        TriggerClientEvent("rsg-huntingpets:sell:updatepoints1", -1, _id)
+        TriggerClientEvent('RSGCore:Client:Notify', src, {title = Config.Texts.PlayerBuyBird, description = locale('notif_no_bird_found'), duration = 5000, type = 'error'})
+        return
+    end
+    OwnerPlayer.Functions.AddMoney('cash', price, 'rsg-huntingpets-sold-bird')
     MySQL.insert('INSERT INTO player_birds (identifier, charid, model, preset, xp, price) VALUES (?, ?, ?, ?, ?, ?)', {
         cid, charid, tostring(sellData.model), sellData.preset, sellData.xp, sellData.price or 0
     })
 
-    SellPoints[tonumber(_id)] = nil
     TriggerClientEvent("rsg-huntingpets:sell:finishsell", owner)
-    TriggerClientEvent("rsg-huntingpets:sell:updatepoints", -1, nil, tonumber(_id), tonumber(sellData.pedid))
+    TriggerClientEvent("rsg-huntingpets:sell:updatepoints", -1, nil, _id, sellData.pedid)
     TriggerClientEvent('RSGCore:Client:Notify', src, {title = Config.Texts.PlayerBuyBird, description = Config.Texts.PlayerBoughtBird, duration = 5000, type = 'success'})
     TriggerClientEvent('RSGCore:Client:Notify', owner, {title = Config.Texts.PlayerBuyBird, description = Config.Texts.PlayerSoldBird, duration = 5000, type = 'success'})
 end)

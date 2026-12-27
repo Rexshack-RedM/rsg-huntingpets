@@ -4,7 +4,6 @@
 
 Config.DogKeyBind = 'E'
 
-Config.DogTrackingJob = "leo"
 Config.CallDogKey = true
 Config.DogTriggerKeys = {
     CallDog = 'U',
